@@ -4,7 +4,6 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
-import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -12,7 +11,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -25,7 +23,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,14 +38,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +51,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,8 +61,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.MaterialTheme
@@ -86,7 +78,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
 
@@ -119,8 +110,6 @@ class MainActivity : ComponentActivity() {
 
         // Keyboard HID Report Descriptor (Report ID 2, 47 bytes)
         // Payload: [modifiers, 0, key1..key6] (8 bytes)
-        // Modifiers: Ctrl 0x01, Shift 0x02, Alt 0x04, GUI 0x08
-        // Keys: Tab 0x2B, Right 0x4F, Left 0x50
         private val KEYBOARD_DESCRIPTOR = byteArrayOf(
             0x05, 0x01, 0x09, 0x06, 0xA1.toByte(), 0x01, 0x85.toByte(), 0x02,
             0x05, 0x07, 0x19, 0xE0.toByte(), 0x29, 0xE7.toByte(), 0x15, 0x00,
@@ -139,19 +128,22 @@ class MainActivity : ComponentActivity() {
 
     // App Screens
     enum class Screen {
-        Pairing,
         Trackpad,
+        Hosts,
         Settings
     }
 
-    // Compose Observable State
-    private var currentScreen by mutableStateOf(Screen.Pairing)
+    // Default directly to Trackpad
+    private var currentScreen by mutableStateOf(Screen.Trackpad)
     private var statusText by mutableStateOf("Initializing...")
     private var isRegisteredState by mutableStateOf(false)
     private var isConnectedState by mutableStateOf(false)
     private var connectedDeviceName by mutableStateOf("")
     private var lastHostAddress by mutableStateOf<String?>(null)
     private var hasPermissionsState by mutableStateOf(false)
+
+    // Observable Bonded Devices List
+    val bondedDevicesList = mutableStateListOf<BluetoothDevice>()
 
     // Settings States
     private var cursorSpeed by mutableFloatStateOf(1.2f)
@@ -163,7 +155,7 @@ class MainActivity : ComponentActivity() {
     private var twoFingerFallback by mutableStateOf(false)
     private var hapticsEnabled by mutableStateOf(true)
 
-    // Mouse Movement Dispatcher & Throttling (~80 Hz)
+    // Throttling Movement Dispatcher (~80 Hz)
     private val movementLock = Any()
     private var accumulatedDx = 0f
     private var accumulatedDy = 0f
@@ -176,7 +168,7 @@ class MainActivity : ComponentActivity() {
     private var ctrlReleaseJob: Job? = null
     private var isCtrlHeld = false
 
-    // Throttled Sender Coroutine Job
+    // Sender Loop Job
     private var senderJob: Job? = null
 
     private val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -200,26 +192,51 @@ class MainActivity : ComponentActivity() {
         if (allGranted) {
             initBluetooth()
         } else {
-            statusText = "Permissions denied"
+            statusText = "BT Permissions required"
         }
     }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
-                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                when (state) {
-                    BluetoothAdapter.STATE_ON -> {
-                        if (checkAllPermissions()) {
-                            initBluetooth()
-                        }
-                    }
-                    BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
+            when (intent?.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (state == BluetoothAdapter.STATE_ON) {
+                        if (checkAllPermissions()) initBluetooth()
+                    } else if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
                         statusText = "Bluetooth is OFF"
                         isRegisteredState = false
                         isConnectedState = false
                         connectedDevice = null
                         connectedDeviceName = ""
+                        resetGestureEngine()
+                    }
+                }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
+                    refreshBondedDevices()
+                    if (bondState == BluetoothDevice.BOND_BONDED && device != null) {
+                        // Newly paired device -> Auto connect immediately!
+                        statusText = "Paired! Connecting..."
+                        connectToDevice(device)
+                    }
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    refreshBondedDevices()
+                    if (device != null && !isConnectedState) {
+                        // PC connected ACL -> connect HID profile if not already
+                        connectToDevice(device)
+                    }
+                }
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    if (device != null && connectedDevice?.address == device.address) {
+                        connectedDevice = null
+                        isConnectedState = false
+                        connectedDeviceName = ""
+                        statusText = "Disconnected"
                         resetGestureEngine()
                     }
                 }
@@ -242,7 +259,7 @@ class MainActivity : ComponentActivity() {
                 isConnectedState = false
                 connectedDevice = null
                 connectedDeviceName = ""
-                statusText = "Not registered"
+                statusText = "HID Disconnected"
                 resetGestureEngine()
             }
         }
@@ -254,13 +271,9 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 isRegisteredState = registered
                 if (registered) {
-                    if (connectedDevice != null) {
-                        statusText = "Connected: $connectedDeviceName"
-                    } else {
-                        statusText = "Waiting for host"
-                    }
+                    checkAndAutoConnect()
                 } else {
-                    statusText = "Not registered"
+                    statusText = "Registration failed"
                 }
             }
         }
@@ -276,8 +289,7 @@ class MainActivity : ComponentActivity() {
                         isConnectedState = true
                         statusText = "Connected: $devName"
                         saveLastHost(device.address)
-                        updateKeepScreenOn(true)
-                        currentScreen = Screen.Trackpad
+                        vibrateTick()
                         startThrottledSender()
                     }
                     BluetoothProfile.STATE_CONNECTING -> {
@@ -289,8 +301,7 @@ class MainActivity : ComponentActivity() {
                             isConnectedState = false
                             connectedDeviceName = ""
                         }
-                        statusText = if (isRegisteredState) "Waiting for host" else "Not registered"
-                        updateKeepScreenOn(false)
+                        statusText = if (isRegisteredState) "Ready / Disconnected" else "Not registered"
                         resetGestureEngine()
                     }
                     BluetoothProfile.STATE_DISCONNECTING -> {
@@ -316,36 +327,49 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Always keep screen on while in foreground
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         loadSettings()
 
-        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+        }
         registerReceiver(bluetoothReceiver, filter)
 
         setContent {
             MaterialTheme {
                 when (currentScreen) {
-                    Screen.Pairing -> {
-                        PairingScreen(
-                            status = statusText,
-                            isRegistered = isRegisteredState,
-                            isConnected = isConnectedState,
-                            connectedDeviceName = connectedDeviceName,
-                            lastHost = lastHostAddress,
-                            hasPermissions = hasPermissionsState,
-                            onRequestPermissions = { requestPermissions() },
-                            onMakeDiscoverable = { makeDiscoverable() },
-                            onReconnect = { reconnectLastHost() },
-                            onTestClick = { sendTestClick() },
-                            onOpenTrackpad = { currentScreen = Screen.Trackpad }
-                        )
-                    }
                     Screen.Trackpad -> {
                         TrackpadScreen(
                             isConnected = isConnectedState,
                             status = statusText,
+                            connectedDeviceName = connectedDeviceName,
+                            bondedDevices = bondedDevicesList,
+                            onConnectDevice = { connectToDevice(it) },
+                            onMakeDiscoverable = { makeDiscoverable() },
+                            onOpenHosts = { currentScreen = Screen.Hosts },
                             onOpenSettings = { currentScreen = Screen.Settings },
-                            onOpenPairing = { currentScreen = Screen.Pairing },
-                            onGestureEvent = { gestureEvent -> handleGestureEvent(gestureEvent) }
+                            onGestureEvent = { handleGestureEvent(it) }
+                        )
+                    }
+                    Screen.Hosts -> {
+                        HostsScreen(
+                            status = statusText,
+                            isRegistered = isRegisteredState,
+                            isConnected = isConnectedState,
+                            connectedDeviceName = connectedDeviceName,
+                            bondedDevices = bondedDevicesList,
+                            hasPermissions = hasPermissionsState,
+                            onRequestPermissions = { requestPermissions() },
+                            onMakeDiscoverable = { makeDiscoverable() },
+                            onConnect = { connectToDevice(it) },
+                            onDisconnect = { disconnectCurrent() },
+                            onTestClick = { sendTestClick() },
+                            onBackToTrackpad = { currentScreen = Screen.Trackpad }
                         )
                     }
                     Screen.Settings -> {
@@ -367,7 +391,7 @@ class MainActivity : ComponentActivity() {
                             hapticsEnabled = hapticsEnabled,
                             onHapticsEnabledChange = { hapticsEnabled = it; saveSetting(KEY_HAPTICS, it) },
                             onBack = { currentScreen = Screen.Trackpad },
-                            onOpenPairing = { currentScreen = Screen.Pairing }
+                            onOpenHosts = { currentScreen = Screen.Hosts }
                         )
                     }
                 }
@@ -379,8 +403,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshBondedDevices()
+        if (isRegisteredState && !isConnectedState) {
+            checkAndAutoConnect()
+        }
         if (isConnectedState) {
-            updateKeepScreenOn(true)
             startThrottledSender()
         }
     }
@@ -472,8 +499,24 @@ class MainActivity : ComponentActivity() {
             statusText = "Bluetooth is OFF"
             return
         }
-        statusText = "Connecting HID service..."
+        statusText = "Connecting HID..."
+        refreshBondedDevices()
         adapter.getProfileProxy(this, serviceListener, BluetoothProfile.HID_DEVICE)
+    }
+
+    private fun refreshBondedDevices() {
+        try {
+            val adapter = bluetoothAdapter ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                return
+            }
+            val bonded = adapter.bondedDevices ?: emptySet()
+            bondedDevicesList.clear()
+            bondedDevicesList.addAll(bonded)
+        } catch (e: Exception) {
+            // ignore
+        }
     }
 
     private fun registerHidApp() {
@@ -488,19 +531,91 @@ class MainActivity : ComponentActivity() {
             COMPOSITE_DESCRIPTOR
         )
 
-        val qos = BluetoothHidDeviceAppQosSettings(
-            BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,
-            800,
-            9,
-            0,
-            11250,
-            BluetoothHidDeviceAppQosSettings.MAX
-        )
+        // Pass null for QoS: standard for Wear OS 5 / Samsung to avoid QoS rejection
+        try {
+            hid.unregisterApp()
+        } catch (e: Exception) {
+            // ignore
+        }
 
         statusText = "Registering HID app..."
-        val registered = hid.registerApp(sdp, null, qos, ContextCompat.getMainExecutor(this), hidCallback)
+        val registered = hid.registerApp(sdp, null, null, ContextCompat.getMainExecutor(this), hidCallback)
         if (!registered) {
             statusText = "Registration failed"
+        }
+    }
+
+    private fun checkAndAutoConnect() {
+        val hid = hidDevice ?: return
+
+        // 1. Check if already connected in HID profile
+        val alreadyConnected = hid.connectedDevices?.firstOrNull()
+        if (alreadyConnected != null) {
+            connectedDevice = alreadyConnected
+            val devName = getDeviceDisplayName(alreadyConnected)
+            connectedDeviceName = devName
+            isConnectedState = true
+            statusText = "Connected: $devName"
+            startThrottledSender()
+            return
+        }
+
+        // 2. Check last connected host
+        refreshBondedDevices()
+        val lastAddr = lastHostAddress
+        if (!lastAddr.isNullOrEmpty()) {
+            val dev = bondedDevicesList.firstOrNull { it.address == lastAddr }
+            if (dev != null) {
+                connectToDevice(dev)
+                return
+            }
+        }
+
+        // 3. If there is only one bonded device, auto-connect to it!
+        if (bondedDevicesList.size == 1) {
+            connectToDevice(bondedDevicesList.first())
+            return
+        }
+
+        statusText = if (bondedDevicesList.isNotEmpty()) {
+            "Ready (${bondedDevicesList.size} paired host${if (bondedDevicesList.size > 1) "s" else ""})"
+        } else {
+            "Make Discoverable to Pair"
+        }
+    }
+
+    fun connectToDevice(device: BluetoothDevice) {
+        val hid = hidDevice
+        if (hid == null) {
+            statusText = "HID stack not ready"
+            return
+        }
+        val devName = getDeviceDisplayName(device)
+        statusText = "Connecting to $devName..."
+        saveLastHost(device.address)
+
+        try {
+            val ok = hid.connect(device)
+            if (!ok) {
+                statusText = "Connect call rejected"
+            }
+        } catch (e: Exception) {
+            statusText = "Connect error: ${e.message}"
+        }
+    }
+
+    private fun disconnectCurrent() {
+        val dev = connectedDevice ?: return
+        val hid = hidDevice ?: return
+        try {
+            hid.disconnect(dev)
+            statusText = "Disconnected"
+            connectedDevice = null
+            isConnectedState = false
+            connectedDeviceName = ""
+            resetGestureEngine()
+        } catch (e: Exception) {
+            // ignore
         }
     }
 
@@ -510,38 +625,13 @@ class MainActivity : ComponentActivity() {
                 putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)
             }
             startActivity(discoverableIntent)
-            statusText = "Watch is discoverable (120s)"
+            statusText = "Discoverable (120s)"
         } catch (e: Exception) {
             statusText = "Discoverable error: ${e.message}"
         }
     }
 
-    private fun reconnectLastHost() {
-        val address = lastHostAddress ?: getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_LAST_HOST, null)
-        if (address.isNullOrEmpty()) {
-            statusText = "No saved host"
-            return
-        }
-        val hid = hidDevice
-        val adapter = bluetoothAdapter
-        if (hid == null || adapter == null) {
-            statusText = "HID not ready"
-            return
-        }
-        try {
-            val device = adapter.getRemoteDevice(address)
-            statusText = "Connecting to ${getDeviceDisplayName(device)}..."
-            val ok = hid.connect(device)
-            if (!ok) {
-                statusText = "Connect call failed"
-            }
-        } catch (e: Exception) {
-            statusText = "Reconnect error: ${e.message}"
-        }
-    }
-
-    private fun getDeviceDisplayName(device: BluetoothDevice?): String {
+    fun getDeviceDisplayName(device: BluetoothDevice?): String {
         if (device == null) return "Unknown"
         return try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -555,27 +645,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun updateKeepScreenOn(enable: Boolean) {
-        runOnUiThread {
-            if (enable) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-        }
-    }
-
     // ---------------- HID Report Dispatching ----------------
 
-    private fun sendMouseReport(buttons: Byte, dx: Byte, dy: Byte, wheel: Byte, pan: Byte): Boolean {
-        val dev = connectedDevice ?: return false
+    fun sendMouseReport(buttons: Byte, dx: Byte, dy: Byte, wheel: Byte, pan: Byte): Boolean {
+        val dev = connectedDevice ?: hidDevice?.connectedDevices?.firstOrNull() ?: return false
         val hid = hidDevice ?: return false
         val report = byteArrayOf(buttons, dx, dy, wheel, pan)
         return hid.sendReport(dev, 1, report)
     }
 
-    private fun sendKeyboardReport(modifiers: Byte, key: Byte = 0): Boolean {
-        val dev = connectedDevice ?: return false
+    fun sendKeyboardReport(modifiers: Byte, key: Byte = 0): Boolean {
+        val dev = connectedDevice ?: hidDevice?.connectedDevices?.firstOrNull() ?: return false
         val hid = hidDevice ?: return false
         val report = byteArrayOf(modifiers, 0, key, 0, 0, 0, 0, 0)
         return hid.sendReport(dev, 2, report)
@@ -587,12 +667,23 @@ class MainActivity : ComponentActivity() {
             while (isActive) {
                 delay(12) // ~83 Hz rate limit
 
+                // Fallback auto-detection if callback was missed
+                if (connectedDevice == null) {
+                    val active = hidDevice?.connectedDevices?.firstOrNull()
+                    if (active != null) {
+                        connectedDevice = active
+                        connectedDeviceName = getDeviceDisplayName(active)
+                        isConnectedState = true
+                        statusText = "Connected: $connectedDeviceName"
+                    }
+                }
+
                 var dxToSend = 0
                 var dyToSend = 0
                 var wheelToSend = 0
                 var panToSend = 0
                 var hasPayload = false
-                var btn = currentMouseButton
+                val btn: Byte
                 var btnChg = false
 
                 synchronized(movementLock) {
@@ -658,8 +749,8 @@ class MainActivity : ComponentActivity() {
         sendMouseReport(0, 0, 0, 0, 0)
     }
 
-    private fun sendTestClick() {
-        if (connectedDevice == null) {
+    fun sendTestClick() {
+        if (!isConnectedState && connectedDevice == null) {
             statusText = "Not connected"
             return
         }
@@ -672,7 +763,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun vibrateTick() {
+    fun vibrateTick() {
         if (!hapticsEnabled) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -704,9 +795,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleGestureEvent(event: GestureEvent) {
+        if (!isConnectedState && connectedDevice == null) {
+            // If not connected and there is a paired host, try connecting on touch!
+            if (bondedDevicesList.isNotEmpty()) {
+                connectToDevice(bondedDevicesList.first())
+            }
+            return
+        }
+
         when (event) {
             is GestureEvent.CursorMove -> {
-                // Mild acceleration
                 val speed = hypot(event.dx, event.dy)
                 val accel = 1f + (speed / 35f).coerceAtMost(1.8f)
                 val finalDx = event.dx * cursorSpeed * accel
@@ -814,7 +912,6 @@ class MainActivity : ComponentActivity() {
         val stepThreshold = if (zoomMode == "A") {
             pinchSensitivity.toFloat()
         } else {
-            // Mode B: smooth hi-res frequent sub-ticks
             (pinchSensitivity / 3.5f).coerceAtLeast(6f)
         }
 
@@ -822,19 +919,15 @@ class MainActivity : ComponentActivity() {
             val ticks = (pinchAccumulator / stepThreshold).toInt()
             pinchAccumulator -= ticks * stepThreshold
 
-            // Hold Ctrl key (Modifier 0x01)
             if (!isCtrlHeld) {
                 sendKeyboardReport(0x01, 0)
                 isCtrlHeld = true
             }
 
-            // Pinch out (deltaDist > 0) -> zoom in (wheel +)
-            // Pinch in (deltaDist < 0) -> zoom out (wheel -)
             synchronized(movementLock) {
                 pendingWheel += ticks
             }
 
-            // Schedule Ctrl release 150ms after the last pinch tick
             ctrlReleaseJob?.cancel()
             ctrlReleaseJob = lifecycleScope.launch {
                 delay(150)
@@ -849,17 +942,15 @@ class MainActivity : ComponentActivity() {
     private fun fireSwipeAction(isRight: Boolean) {
         lifecycleScope.launch {
             if (threeFingerAction == "NAV") {
-                // Action A: Alt+Left / Alt+Right (back/forward in Chrome)
-                val key = if (isRight) 0x4F.toByte() else 0x50.toByte() // 0x4F Right arrow, 0x50 Left arrow
-                sendKeyboardReport(0x04, key) // Alt modifier = 0x04
+                val key = if (isRight) 0x4F.toByte() else 0x50.toByte()
+                sendKeyboardReport(0x04, key)
                 delay(50)
                 sendKeyboardReport(0, 0)
             } else {
-                // Action B: Ctrl+Tab (next tab) / Ctrl+Shift+Tab (prev tab)
                 if (isRight) {
-                    sendKeyboardReport(0x01, 0x2B) // Ctrl (0x01) + Tab (0x2B)
+                    sendKeyboardReport(0x01, 0x2B)
                 } else {
-                    sendKeyboardReport(0x03, 0x2B) // Ctrl+Shift (0x01 | 0x02 = 0x03) + Tab (0x2B)
+                    sendKeyboardReport(0x03, 0x2B)
                 }
                 delay(50)
                 sendKeyboardReport(0, 0)
@@ -876,16 +967,19 @@ private enum class GestureLock {
     ONE_FINGER_DRAG,
     TWO_FINGER_SCROLL,
     TWO_FINGER_PINCH,
-    THREE_FINGER_SWIPE,
-    TWO_FINGER_FALLBACK
+    THREE_FINGER_SWIPE
 }
 
 @Composable
 fun TrackpadScreen(
     isConnected: Boolean,
     status: String,
+    connectedDeviceName: String,
+    bondedDevices: List<BluetoothDevice>,
+    onConnectDevice: (BluetoothDevice) -> Unit,
+    onMakeDiscoverable: () -> Unit,
+    onOpenHosts: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenPairing: () -> Unit,
     onGestureEvent: (MainActivity.GestureEvent) -> Unit
 ) {
     var gestureLock by remember { mutableStateOf(GestureLock.NONE) }
@@ -933,14 +1027,12 @@ fun TrackpadScreen(
                         }
 
                         if (pointerCount == 0) {
-                            // All fingers lifted: determine tap vs drag end vs reset
                             val liftTime = System.currentTimeMillis()
                             val duration = liftTime - touchDownTime
 
                             when (gestureLock) {
                                 GestureLock.NONE -> {
                                     if (candidateDrag) {
-                                        // Tap down and up quickly within 250ms -> Double-Tap!
                                         if (duration < 220) {
                                             onGestureEvent(MainActivity.GestureEvent.DoubleTap)
                                             lastTapUpTime = 0L
@@ -950,7 +1042,6 @@ fun TrackpadScreen(
                                             singleFingerPrevPos.y - singleFingerStartPos.y
                                         ) < 14f
                                     ) {
-                                        // Single Tap!
                                         onGestureEvent(MainActivity.GestureEvent.Tap)
                                         lastTapUpTime = liftTime
                                         lastTapUpPos = singleFingerPrevPos
@@ -963,7 +1054,6 @@ fun TrackpadScreen(
                                 else -> {}
                             }
 
-                            // Reset state
                             gestureLock = GestureLock.NONE
                             candidateDrag = false
                             swipeFired = false
@@ -973,12 +1063,10 @@ fun TrackpadScreen(
                             val pos = pointer.position
 
                             if (isPalm(pos) && gestureLock == GestureLock.NONE) {
-                                // Ignore edge touch
                                 continue
                             }
 
                             if (activePointers.isEmpty()) {
-                                // Finger touched down
                                 touchDownTime = System.currentTimeMillis()
                                 singleFingerStartPos = pos
                                 singleFingerPrevPos = pos
@@ -988,7 +1076,6 @@ fun TrackpadScreen(
                                 val distFromLastTap = hypot(pos.x - lastTapUpPos.x, pos.y - lastTapUpPos.y)
 
                                 if (timeSinceLastTap < 260 && distFromLastTap < 35f) {
-                                    // Potential drag or double tap
                                     candidateDrag = true
                                 } else {
                                     candidateDrag = false
@@ -1075,12 +1162,21 @@ fun TrackpadScreen(
                 }
             }
     ) {
-        // Status Dot + Host Indicator at Top
+        // Top Status & Host Pill (1-Tap Connect!)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 18.dp)
-                .clickable { onOpenPairing() },
+                .padding(top = 16.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x33FFFFFF))
+                .clickable {
+                    if (!isConnected && bondedDevices.isNotEmpty()) {
+                        onConnectDevice(bondedDevices.first())
+                    } else {
+                        onOpenHosts()
+                    }
+                }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -1089,11 +1185,21 @@ fun TrackpadScreen(
                     .clip(CircleShape)
                     .background(if (isConnected) Color(0xFF00E676) else Color(0xFFFF5252))
             )
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+
+            val pillLabel = when {
+                isConnected -> connectedDeviceName.ifEmpty { "Connected" }
+                bondedDevices.isNotEmpty() -> "Tap to Connect"
+                else -> "Pair Device"
+            }
+
             Text(
-                text = if (isConnected) "Connected" else "Waiting...",
+                text = pillLabel,
                 fontSize = 11.sp,
-                color = if (isConnected) Color(0xFFB0BEC5) else Color(0xFFFF8A80)
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (isConnected) Color(0xFFE0E0E0) else Color(0xFFFFCC80)
             )
         }
 
@@ -1101,55 +1207,74 @@ fun TrackpadScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 14.dp, end = 20.dp)
-                .size(34.dp)
+                .padding(top = 14.dp, end = 16.dp)
+                .size(32.dp)
                 .clip(CircleShape)
-                .background(Color(0x33FFFFFF))
+                .background(Color(0x22FFFFFF))
                 .clickable { onOpenSettings() },
             contentAlignment = Alignment.Center
         ) {
-            Text("⚙", fontSize = 16.sp, color = Color.White)
+            Text("⚙", fontSize = 15.sp, color = Color.White)
         }
 
-        // Overlay message if not connected
+        // Host selector button at bottom if disconnected
         if (!isConnected) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = status,
-                    fontSize = 12.sp,
-                    color = Color(0xFFFFD54F),
+                    fontSize = 10.sp,
+                    color = Color(0xFFAAAAAA),
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Chip(
-                    modifier = Modifier.fillMaxWidth(0.85f),
-                    onClick = onOpenPairing,
-                    label = { Text("Pairing / Bluetooth", fontSize = 11.sp) },
-                    colors = ChipDefaults.primaryChipColors(backgroundColor = Color(0xFF1E88E5))
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (bondedDevices.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF1E88E5))
+                                .clickable { onConnectDevice(bondedDevices.first()) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("Connect PC", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x44FFFFFF))
+                            .clickable { onOpenHosts() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Hosts", fontSize = 11.sp, color = Color.White)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun PairingScreen(
+fun HostsScreen(
     status: String,
     isRegistered: Boolean,
     isConnected: Boolean,
     connectedDeviceName: String,
-    lastHost: String?,
+    bondedDevices: List<BluetoothDevice>,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
-    onReconnect: () -> Unit,
+    onConnect: (BluetoothDevice) -> Unit,
+    onDisconnect: () -> Unit,
     onTestClick: () -> Unit,
-    onOpenTrackpad: () -> Unit
+    onBackToTrackpad: () -> Unit
 ) {
     val listState = rememberScalingLazyListState()
 
@@ -1160,23 +1285,21 @@ fun PairingScreen(
         ScalingLazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 6.dp),
             state = listState,
             horizontalAlignment = Alignment.CenterHorizontally,
-            contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(top = 26.dp, bottom = 28.dp)
         ) {
             item {
                 Text(
-                    text = "WatchPad",
-                    fontSize = 17.sp,
+                    text = "Bluetooth Hosts",
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
             }
 
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
-            }
+            item { Spacer(modifier = Modifier.height(4.dp)) }
 
             // Status Badge
             item {
@@ -1187,15 +1310,15 @@ fun PairingScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.9f)
+                        .fillMaxWidth(0.92f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(statusBg)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = status,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1204,16 +1327,14 @@ fun PairingScreen(
                 }
             }
 
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
+            item { Spacer(modifier = Modifier.height(6.dp)) }
 
             if (!hasPermissions) {
                 item {
                     Chip(
-                        modifier = Modifier.fillMaxWidth(0.9f),
+                        modifier = Modifier.fillMaxWidth(0.92f),
                         onClick = onRequestPermissions,
-                        label = { Text("Grant BT Permissions", fontSize = 12.sp) },
+                        label = { Text("Grant BT Permissions", fontSize = 11.sp) },
                         colors = ChipDefaults.primaryChipColors()
                     )
                 }
@@ -1221,56 +1342,76 @@ fun PairingScreen(
                 if (isConnected) {
                     item {
                         Chip(
-                            modifier = Modifier.fillMaxWidth(0.9f),
-                            onClick = onOpenTrackpad,
-                            label = { Text("Open Trackpad", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
-                            colors = ChipDefaults.primaryChipColors(
-                                backgroundColor = Color(0xFF0D47A1)
-                            )
-                        )
-                    }
-
-                    item {
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    item {
-                        Chip(
-                            modifier = Modifier.fillMaxWidth(0.9f),
-                            onClick = onTestClick,
-                            label = { Text("Test Left Click", fontSize = 12.sp) },
+                            modifier = Modifier.fillMaxWidth(0.92f),
+                            onClick = onDisconnect,
+                            label = { Text("Disconnect", fontSize = 11.sp) },
+                            secondaryLabel = { Text(connectedDeviceName, fontSize = 9.sp) },
                             colors = ChipDefaults.secondaryChipColors()
                         )
                     }
 
+                    item { Spacer(modifier = Modifier.height(4.dp)) }
+
                     item {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Chip(
+                            modifier = Modifier.fillMaxWidth(0.92f),
+                            onClick = onTestClick,
+                            label = { Text("Test Left Click", fontSize = 11.sp) },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+
+                    item { Spacer(modifier = Modifier.height(4.dp)) }
+                }
+
+                // List of Paired/Bonded Devices with 1-tap Connect
+                if (bondedDevices.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Paired Devices:",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFAAAAAA)
+                        )
+                    }
+
+                    bondedDevices.forEach { device ->
+                        item {
+                            val name = try { device.name ?: device.address } catch (e: SecurityException) { device.address }
+                            val isThisConnected = isConnected && connectedDeviceName == name
+
+                            Chip(
+                                modifier = Modifier.fillMaxWidth(0.92f),
+                                onClick = { onConnect(device) },
+                                label = { Text(name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                secondaryLabel = { Text(if (isThisConnected) "Connected" else "Tap to Connect", fontSize = 9.sp) },
+                                colors = ChipDefaults.primaryChipColors(
+                                    backgroundColor = if (isThisConnected) Color(0xFF2E7D32) else Color(0xFF1565C0)
+                                )
+                            )
+                        }
+                        item { Spacer(modifier = Modifier.height(3.dp)) }
                     }
                 }
 
                 item {
                     Chip(
-                        modifier = Modifier.fillMaxWidth(0.9f),
+                        modifier = Modifier.fillMaxWidth(0.92f),
                         onClick = onMakeDiscoverable,
-                        label = { Text("Make Discoverable", fontSize = 12.sp) },
-                        secondaryLabel = { Text("Visible for 120s", fontSize = 10.sp) },
+                        label = { Text("Make Discoverable", fontSize = 11.sp) },
+                        secondaryLabel = { Text("Pair new PC (120s)", fontSize = 9.sp) },
                         colors = ChipDefaults.secondaryChipColors()
                     )
                 }
 
-                item {
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
+                item { Spacer(modifier = Modifier.height(6.dp)) }
 
                 item {
-                    val labelText = if (lastHost != null) "Reconnect to Host" else "Reconnect (No Host)"
                     Chip(
-                        modifier = Modifier.fillMaxWidth(0.9f),
-                        onClick = onReconnect,
-                        enabled = lastHost != null,
-                        label = { Text(labelText, fontSize = 12.sp) },
-                        secondaryLabel = lastHost?.let { { Text(it, fontSize = 10.sp) } },
-                        colors = ChipDefaults.secondaryChipColors()
+                        modifier = Modifier.fillMaxWidth(0.92f),
+                        onClick = onBackToTrackpad,
+                        label = { Text("Back to Trackpad", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                        colors = ChipDefaults.primaryChipColors(backgroundColor = Color(0xFF0D47A1))
                     )
                 }
             }
@@ -1297,7 +1438,7 @@ fun SettingsScreen(
     hapticsEnabled: Boolean,
     onHapticsEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onOpenPairing: () -> Unit
+    onOpenHosts: () -> Unit
 ) {
     val listState = rememberScalingLazyListState()
 
@@ -1322,9 +1463,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
-            }
+            item { Spacer(modifier = Modifier.height(6.dp)) }
 
             // Cursor Speed
             item {
@@ -1485,12 +1624,12 @@ fun SettingsScreen(
 
             item { Spacer(modifier = Modifier.height(8.dp)) }
 
-            // Host / Bluetooth Screen
+            // Hosts Screen
             item {
                 Chip(
                     modifier = Modifier.fillMaxWidth(0.92f),
-                    onClick = onOpenPairing,
-                    label = { Text("Bluetooth / Host", fontSize = 12.sp) },
+                    onClick = onOpenHosts,
+                    label = { Text("Bluetooth Hosts", fontSize = 12.sp) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
