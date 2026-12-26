@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/omnicontrol-icon.png" alt="OmniControl" width="72" />
+</p>
+
 # OmniControl
 
 Bluetooth RFCOMM wireless trackpad, voice mic, swipe keyboard, and video remote for **Windows 10/11** — controllable from any **Wear OS** smartwatch or **Android** phone over the same desktop companion receiver.
