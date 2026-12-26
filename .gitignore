@@ -1,11 +1,30 @@
-*.iml
-.gradle
-/local.properties
-/.idea/
+# Android / Gradle
+**/.gradle/
+**/.kotlin/
+**/build/
+**/captures/
+**/local.properties
+**/*.apk
+**/*.aab
+**/*.ap_
+**/*.dex
+**/*.keystore
+**/*.jks
+
+# .NET / Windows receiver
+**/bin/
+**/obj/
+**/*.user
+**/*.suo
+**/*.vs/
+**/models/
+**/*.bin
+**/*.onnx
+
+# IDE & OS
+**/.idea/
+**/*.iml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-app/build
+Thumbs.db
+desktop.ini
+*.log
