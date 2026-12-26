@@ -74,7 +74,7 @@ public sealed class BluetoothRfcommServer : IDisposable
                 await InitializeRfcommListenerAsync();
                 UpdateStatus(
                     ConnectionState.Listening,
-                    "Waiting for watch...",
+                    "Waiting for device...",
                     ForegroundAppDetector.DetectActiveProfile(_settings.BezelMode, _settings.AppAwareBezel),
                     $"Advertising {Protocol.ServiceName} ({Protocol.ServiceUuid})");
 
@@ -243,7 +243,7 @@ public sealed class BluetoothRfcommServer : IDisposable
             if (wasCurrent && !(_serverCts?.IsCancellationRequested ?? true))
             {
                 ActiveProfile idleProfile = ForegroundAppDetector.DetectActiveProfile(_settings.BezelMode, _settings.AppAwareBezel);
-                UpdateStatus(ConnectionState.Listening, "Waiting for watch...", idleProfile, "Watch disconnected — listening for reconnect...");
+                UpdateStatus(ConnectionState.Listening, "Waiting for device...", idleProfile, "Device disconnected — listening for reconnect...");
             }
         }
     }
@@ -326,7 +326,7 @@ public sealed class BluetoothRfcommServer : IDisposable
             // Fall back to generic label
         }
 
-        return "Galaxy Watch";
+        return "Bluetooth Device";
     }
 
     private void UpdateStatus(ConnectionState state, string deviceName, ActiveProfile profile, string detail)

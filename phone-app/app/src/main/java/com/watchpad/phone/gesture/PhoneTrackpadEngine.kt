@@ -38,7 +38,7 @@ data class GestureOutput(
 )
 
 /**
- * Pure Kotlin trackpad state machine optimized for Moto Edge 40 (6.55" 20:9 curved pOLED).
+ * Pure Kotlin trackpad state machine optimized for Android touchscreens (curved-edge friendly).
  * Enforces identical WatchPad invariants:
  * - 1-finger tap -> C L (Left Click)
  * - 2-finger tap -> C L by default (cycles Left / Right / Alt+Tab)

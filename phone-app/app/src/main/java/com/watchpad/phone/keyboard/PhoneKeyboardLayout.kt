@@ -26,7 +26,7 @@ data class PhoneKey(
 }
 
 /**
- * Full-width flat ergonomic QWERTY layout for Moto Edge 40 (6.55" 20:9 pOLED).
+ * Full-width flat ergonomic QWERTY layout for Android touchscreens.
  */
 object PhoneKeyboardLayout {
     fun buildKeys(widthPx: Float, heightPx: Float, sidePadPx: Float, gapPx: Float): List<PhoneKey> {

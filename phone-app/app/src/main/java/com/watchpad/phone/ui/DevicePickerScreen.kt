@@ -82,7 +82,7 @@ fun DevicePickerScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Uses your existing WatchPadReceiver over Bluetooth RFCOMM.",
+                text = "Connects to OmniControl on Windows over Bluetooth RFCOMM.",
                 color = TextMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
@@ -118,7 +118,7 @@ fun DevicePickerScreen(
             if (devices.isEmpty()) {
                 item {
                     Text(
-                        "No paired Bluetooth devices found.\nPair your Moto Edge 40 with Windows in Bluetooth settings first.",
+                        "No paired Bluetooth devices found.\nPair your device with Windows in Bluetooth settings first.",
                         color = TextMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 8.dp)

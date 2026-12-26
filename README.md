@@ -1,23 +1,23 @@
-# WatchPad
+# OmniControl
 
-Bluetooth RFCOMM wireless trackpad, voice mic, swipe keyboard, and video remote for **Samsung Galaxy Watch 7 (Wear OS 5)** and **Moto Edge 40 (Android)** — both sharing the same **Windows 10/11** desktop companion (`WatchPadReceiver`).
+Bluetooth RFCOMM wireless trackpad, voice mic, swipe keyboard, and video remote for **Windows 10/11** — controllable from any **Wear OS** smartwatch or **Android** phone over the same desktop companion receiver.
 
 ## Project Map
-- `windows-receiver/WatchPadReceiver/` — .NET 8 WinForms tray daemon (`WatchPadBT` `7b5c9f10-4e2a-4d88-9c31-6a1f0e8b2d40` + `WatchPadAudio` `7b5c9f10-4e2a-4d88-9c31-6a1f0e8b2d41`, Whisper.net `base.en`, `SendInput`, Chrome/`mpv` zoom dispatch).
-- `wear-app/` — Galaxy Watch 7 Wear OS 5 Compose app (`app/build/outputs/apk/release/app-release.apk`, ~1.73 MB R8 debug-signed).
-- `phone-app/` — Moto Edge 40 Android Compose app (`app/build/outputs/apk/release/app-release.apk`, ~1.65 MB R8 debug-signed): tall `20:9` pOLED trackpad, `14dp` curved left-edge palm guard, right-edge thumb scroll rail, bottom thumb dock (`Keyboard · Mic · Video · R`), split mini-trackpad + flat full-width swipe QWERTY keyboard, phone video remote + `1.00×`–`1.75×` zoom viewfinder.
+- `windows-receiver/WatchPadReceiver/` — .NET 8 WinForms tray daemon (RFCOMM control `7b5c9f10-4e2a-4d88-9c31-6a1f0e8b2d40` + audio `7b5c9f10-4e2a-4d88-9c31-6a1f0e8b2d41`, Whisper.net `base.en`, `SendInput`, Chrome/`mpv` zoom dispatch).
+- `wear-app/` — Wear OS Compose controller (`app/build/outputs/apk/release/app-release.apk`, ~1.73 MB R8 debug-signed).
+- `phone-app/` — Android Compose controller (`app/build/outputs/apk/release/app-release.apk`, ~1.65 MB R8 debug-signed): tall trackpad with `14dp` curved left-edge palm guard, right-edge thumb scroll rail, bottom thumb dock (`Keyboard · Mic · Video · R`), split mini-trackpad + flat full-width swipe QWERTY keyboard, video remote + `1.00×`–`1.75×` zoom viewfinder.
 - `chrome-extension/` — MV3 extension (`Alt+Shift+6/7/8/9`) for Chrome / Prime Video / streaming zoom.
 
 ---
 
-## 1. Run `WatchPadReceiver.exe` on Windows
+## 1. Run OmniControl Receiver on Windows
 
 1. Launch the compiled tray receiver:
    ```powershell
    .\windows-receiver\WatchPadReceiver\bin\Release\net8.0-windows10.0.19041.0\WatchPadReceiver.exe
    ```
    *(Requires the .NET 8 Desktop Runtime on Windows 10/11 with Bluetooth enabled.)*
-2. Click the **WatchPad** icon in the Windows system tray to view connection status, adjust cursor/scroll speed, toggle **Natural Scroll** (default: on), enable **App-Aware Bezel**, or toggle **Start with Windows**.
+2. Click the **OmniControl** icon in the Windows system tray to view connection status, adjust cursor/scroll speed, toggle **Natural Scroll** (default: on), enable **App-Aware Bezel**, or toggle **Start with Windows**.
 3. Optional self-test check:
    ```powershell
    .\windows-receiver\WatchPadReceiver\bin\Release\net8.0-windows10.0.19041.0\WatchPadReceiver.exe --self-test
@@ -25,39 +25,41 @@ Bluetooth RFCOMM wireless trackpad, voice mic, swipe keyboard, and video remote 
 
 ---
 
-## 2. Pair Galaxy Watch 7 with Windows over Bluetooth
+## 2. Pair Your Device with Windows over Bluetooth
 
 1. On Windows, open **Settings → Bluetooth & devices → Add device → Bluetooth**.
-2. On the Galaxy Watch 7, open **Settings → Connections → Bluetooth** so the watch is discoverable (or ensure it is already paired to your PC).
-3. Select your Galaxy Watch 7 on Windows and confirm the pairing PIN on both devices.
-4. Keep `WatchPadReceiver.exe` running in the system tray (it advertises RFCOMM service `WatchPadBT`, UUID `7b5c9f10-4e2a-4d88-9c31-6a1f0e8b2d40`).
-5. Open **WatchPad** on the watch, tap **`[⇄]`** (or use the device picker on first launch), and select your Windows PC.
+2. On your Android phone or Wear OS device, open **Settings → Bluetooth** so it is discoverable (or ensure it is already paired to your PC).
+3. Select your device on Windows and confirm the pairing PIN on both devices.
+4. Keep the OmniControl Windows receiver running in the system tray (it advertises RFCOMM UUID `7b5c9f10-4e2a-4d88-9c31-6a1f0e8b2d40`).
+5. Open **OmniControl** on your controller device, tap **`[⇄]`** (or use the device picker on first launch), and select your Windows PC.
 
 ---
 
-## 3. Sideload `app-debug.apk` via Wireless Debugging (ADB)
+## 3. Sideload APK via Wireless Debugging (ADB)
 
-Ensure your PC and Galaxy Watch 7 are on the **same Wi-Fi network** and `adb` (Android Platform Tools) is installed on Windows.
+Ensure your PC and Android / Wear OS device are on the **same Wi-Fi network** and `adb` (Android Platform Tools) is installed on Windows.
 
-1. **Enable Developer Options on the watch:**
-   - Open **Settings → About watch → Software information** and tap **Software version** 5 times until Developer Mode is enabled.
+1. **Enable Developer Options on the device:**
+   - Open **Settings → About → Software information** and tap **Build / Software version** 5–7 times until Developer Mode is enabled.
 2. **Enable Wireless Debugging:**
    - Open **Settings → Developer options → ADB debugging** (turn ON) → **Wireless debugging** (turn ON).
 3. **Pair with ADB (first time only):**
-   - On the watch under **Wireless debugging**, tap **Pair new device** to see the pairing IP:port and 6-digit code.
+   - Under **Wireless debugging**, tap **Pair new device** to see the pairing IP:port and 6-digit code.
    - On Windows:
      ```powershell
-     adb pair <WATCH_IP>:<PAIR_PORT>
+     adb pair <DEVICE_IP>:<PAIR_PORT>
      ```
      Enter the 6-digit pairing code when prompted.
 4. **Connect & Install the APK:**
-   - Note the main **IP address & Port** shown on the watch's **Wireless debugging** screen (different from the pairing port).
+   - Note the main **IP address & Port** shown on the **Wireless debugging** screen (different from the pairing port).
    - On Windows:
      ```powershell
-     adb connect <WATCH_IP>:<CONNECT_PORT>
-     adb install -r .\wear-app\app\build\outputs\apk\debug\app-debug.apk
+     adb connect <DEVICE_IP>:<CONNECT_PORT>
+     adb install -r .\wear-app\app\build\outputs\apk\release\app-release.apk
+     # or for Android phones:
+     adb install -r .\phone-app\app\build\outputs\apk\release\app-release.apk
      ```
-   - *(Tip: turn off **Wireless debugging** after installing to save watch battery.)*
+   - *(Tip: turn off **Wireless debugging** after installing to save battery.)*
 
 ---
 
@@ -95,6 +97,6 @@ Flick sharply **inward** from the outer rim:
 | **Top edge (12 o'clock) → inward** | Switch Window (`Alt+Tab`) | `K ALTTAB` |
 | **Bottom edge (6 o'clock) → inward** | Media Play / Pause | `K PLAYPAUSE` |
 
-### Watch Controls
-- **Top bar:** Connection dot (Green = connected, Amber = reconnecting), active bezel profile chip, and **`[⇄]`** Quick Drawer (switch PC, sensitivity, bezel mode, 2-finger tap action, Stealth Dim).
+### Controller HUD
+- **Top bar:** Connection dot (Green = connected, Amber = reconnecting), active bezel/mode chip, and **`[⇄]`** Quick Drawer (switch PC, sensitivity, bezel mode, 2-finger tap action, Stealth Dim).
 - **Outer 6 dp dead zone:** Ignores accidental palm/sleeve grazes.

@@ -24,7 +24,7 @@ public sealed class BluetoothAudioServer : IDisposable
     private bool _disposed;
 
     public bool IsListeningOnRfcomm { get; private set; }
-    public string LastDetail { get; private set; } = "Starting WatchPadAudio...";
+    public string LastDetail { get; private set; } = "Starting OmniControl Audio...";
 
     public BluetoothAudioServer(
         AppSettings settings,
@@ -137,10 +137,10 @@ public sealed class BluetoothAudioServer : IDisposable
         bool needsLeadingSpace = false;
         int lastTypedLength = 0;
 
-        LogLine("[Audio] Watch mic stream connected");
+        LogLine("[Audio] Remote mic stream connected");
         if (_settings.VoiceEnabled)
         {
-            _voiceManager.SetTransientState(VoiceEngineState.Listening, "Listening to watch mic...");
+            _voiceManager.SetTransientState(VoiceEngineState.Listening, "Listening to remote mic...");
             _ = _voiceManager.EnsureLoadedAsync(_settings.WhisperModel, _settings.VoiceEnabled, ct);
         }
 
@@ -201,7 +201,7 @@ public sealed class BluetoothAudioServer : IDisposable
             }
 
             try { socket.Dispose(); } catch { }
-            LogLine("[Audio] Watch mic stream closed");
+            LogLine("[Audio] Remote mic stream closed");
 
             if (_settings.VoiceEnabled)
             {
@@ -226,7 +226,7 @@ public sealed class BluetoothAudioServer : IDisposable
 
         if (_settings.VoiceEnabled)
         {
-            _voiceManager.SetTransientState(VoiceEngineState.Listening, "Listening to watch mic...");
+            _voiceManager.SetTransientState(VoiceEngineState.Listening, "Listening to remote mic...");
         }
 
         ParsedVoiceOutput parsed = VoiceCommandParser.Parse(raw, _settings.VoiceCommandsEnabled);

@@ -175,7 +175,7 @@ fun DevicePickerScreen(
             if (devices.isEmpty()) {
                 item {
                     Text(
-                        text = "No paired devices found.\nPair your watch with Windows in Bluetooth settings first.",
+                        text = "No paired devices found.\nPair your device with Windows in Bluetooth settings first.",
                         color = Color(0xFF94A3B8),
                         fontSize = 11.sp,
                         textAlign = TextAlign.Center,

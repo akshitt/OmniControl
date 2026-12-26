@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "WatchPad Video Zoom",
+  "name": "OmniControl Video Zoom",
   "version": "1.1.0",
-  "description": "Continuous video zoom (1.00x-1.75x) and Crop-to-Fit on Prime Video, YouTube, and streaming sites for WatchPad.",
+  "description": "Continuous video zoom (1.00x-1.75x) and Crop-to-Fit on Prime Video, YouTube, and streaming sites for OmniControl.",
   "permissions": [
     "activeTab"
   ],

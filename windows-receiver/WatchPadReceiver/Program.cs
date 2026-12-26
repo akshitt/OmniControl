@@ -72,7 +72,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var menu = new ContextMenuStrip();
         var openItem = new ToolStripMenuItem("Open Settings", null, (_, _) => _popover.PositionNearTrayAndToggle());
         _pauseMenuItem = new ToolStripMenuItem("Pause Input", null, (_, _) => TogglePause());
-        var quitItem = new ToolStripMenuItem("Quit WatchPadReceiver", null, (_, _) => QuitApplication());
+        var quitItem = new ToolStripMenuItem("Quit OmniControl", null, (_, _) => QuitApplication());
         menu.Items.Add(openItem);
         menu.Items.Add(_pauseMenuItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -82,7 +82,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = _currentIcon,
-            Text = "WatchPad Receiver — Starting...",
+            Text = "OmniControl — Starting...",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -146,11 +146,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 ConnectionState.Connected => $"Connected: {status.DeviceName}",
                 ConnectionState.BluetoothUnavailable => "Bluetooth unavailable",
-                ConnectionState.Listening => "Listening for watch",
+                ConnectionState.Listening => "Listening for device",
                 _ => "Starting..."
             };
 
-        string tooltip = $"WatchPad — {stateText}";
+        string tooltip = $"OmniControl — {stateText}";
         _trayIcon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
         _pauseMenuItem.Text = paused ? "Resume Input" : "Pause Input";
 

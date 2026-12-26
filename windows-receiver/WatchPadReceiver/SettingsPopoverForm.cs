@@ -63,7 +63,7 @@ public sealed class SettingsPopoverForm : Form
         // Header
         var titleLabel = new Label
         {
-            Text = "WatchPad Receiver",
+            Text = "OmniControl",
             Font = new Font("Segoe UI Semibold", 11.5f, FontStyle.Bold),
             ForeColor = TextPrimary,
             AutoSize = true,
@@ -94,7 +94,7 @@ public sealed class SettingsPopoverForm : Form
 
         _deviceLabel = new Label
         {
-            Text = "Waiting for watch...",
+            Text = "Waiting for device...",
             Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
             ForeColor = TextPrimary,
             AutoEllipsis = true,
@@ -239,7 +239,7 @@ public sealed class SettingsPopoverForm : Form
 
         _voiceEnabledCheck = new CheckBox
         {
-            Text = "Voice Dictation (Watch Mic)",
+            Text = "Voice Dictation (Remote Mic)",
             Checked = _settings.VoiceEnabled,
             ForeColor = TextPrimary,
             AutoSize = true,
