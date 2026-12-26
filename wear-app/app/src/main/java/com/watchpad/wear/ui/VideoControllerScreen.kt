@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -68,30 +67,11 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
-private enum class BezelVideoMode(val label: String) {
-    VOL("VOL"),
-    SCRUB("SCRUB");
-
-    fun toggle(): BezelVideoMode = if (this == VOL) SCRUB else VOL
-}
-
-private enum class FullscreenZoomMode(val action: EdgeFlickAction) {
-    FIT(EdgeFlickAction.VID_FS_FIT),
-    MID(EdgeFlickAction.VID_FS_MID),
-    FILL(EdgeFlickAction.VID_FS_FILL);
-
-    fun next(): FullscreenZoomMode = when (this) {
-        FIT -> MID
-        MID -> FILL
-        FILL -> FIT
-    }
-}
-
-private val VidSurface = Color(0xFF141820)
+private val VidSurface = Color(0xFF141824)
 private val VidBorder = Color(0xFF283346)
 private val VidCyan = Color(0xFF38BDF8)
+private val VidGold = Color(0xFFE6C16C)
 private val VidText = Color(0xFFF1F5F9)
 private val VidMuted = Color(0xFF94A3B8)
 
@@ -127,14 +107,14 @@ fun VideoControllerScreen(
         focusRequester.requestFocus()
     }
 
-    var bezelMode by remember { mutableStateOf(BezelVideoMode.VOL) }
-    var fsZoomMode by remember { mutableStateOf<FullscreenZoomMode?>(null) }
     var speedTenths by remember { mutableIntStateOf(10) } // 1.0x
     var frameAnalyzePulse by remember { mutableStateOf(false) }
     var canvasSize by remember { mutableStateOf(IntSize(450, 450)) }
     var lastInteractionMs by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
     var rotaryAccumPx by remember { mutableFloatStateOf(0f) }
+    var activeRimSide by remember { mutableIntStateOf(0) } // -1 = left (brightness), +1 = right (volume), 0 = idle
+    var lastRimEventMs by remember { mutableLongStateOf(0L) }
 
     fun markActive() {
         lastInteractionMs = SystemClock.uptimeMillis()
@@ -142,11 +122,12 @@ fun VideoControllerScreen(
         keepScreenOn = true
     }
 
-    fun emitBezelSteps(steps: Int) {
+    fun emitRimSteps(isBrightness: Boolean, steps: Int) {
         if (steps == 0) return
-        val action = when (bezelMode) {
-            BezelVideoMode.VOL -> if (steps > 0) EdgeFlickAction.VOL_UP else EdgeFlickAction.VOL_DOWN
-            BezelVideoMode.SCRUB -> if (steps > 0) EdgeFlickAction.VID_SEEK_FWD else EdgeFlickAction.VID_SEEK_BACK
+        val action = if (isBrightness) {
+            if (steps > 0) EdgeFlickAction.BRIGHT_UP else EdgeFlickAction.BRIGHT_DOWN
+        } else {
+            if (steps > 0) EdgeFlickAction.VOL_UP else EdgeFlickAction.VOL_DOWN
         }
         val cmds = List(kotlin.math.abs(steps).coerceAtMost(8)) {
             WatchPadProtocol.keyAction(action)
@@ -159,6 +140,13 @@ fun VideoControllerScreen(
         if (frameAnalyzePulse) {
             delay(1_200L)
             frameAnalyzePulse = false
+        }
+    }
+
+    LaunchedEffect(lastRimEventMs) {
+        if (activeRimSide != 0) {
+            delay(550L)
+            activeRimSide = 0
         }
     }
 
@@ -192,18 +180,22 @@ fun VideoControllerScreen(
                 val steps = (rotaryAccumPx / 44f).toInt()
                 if (steps != 0) {
                     rotaryAccumPx -= steps * 44f
-                    emitBezelSteps(steps)
+                    activeRimSide = 1
+                    lastRimEventMs = SystemClock.uptimeMillis()
+                    emitRimSteps(isBrightness = false, steps = steps)
                 }
                 true
             }
             .focusable()
     ) {
-        // Outer circular touch-bezel ring for Volume / Scrub + subtle cyan arc indicator
+        // Split outer circular touch-bezel (no constant idle arc):
+        // Left rim (6 -> 9 -> 12): CW (up) = Brightness+, CCW (down) = Brightness-
+        // Right rim (6 -> 3 -> 12): CCW (up) = Volume+, CW (down) = Volume-
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(contentAlpha)
-                .pointerInput(canvasSize, bezelMode) {
+                .pointerInput(canvasSize) {
                     val cx = canvasSize.width * 0.5f
                     val cy = canvasSize.height * 0.5f
                     val outerR = minOf(cx, cy)
@@ -218,9 +210,13 @@ fun VideoControllerScreen(
 
                         markActive()
                         down.consume()
+                        val isLeftHalf = down.position.x < cx
+                        activeRimSide = if (isLeftHalf) -1 else 1
+                        lastRimEventMs = SystemClock.uptimeMillis()
+
                         var lastAngle = atan2((down.position.y - cy).toDouble(), (down.position.x - cx).toDouble()).toFloat()
                         var accumAngle = 0f
-                        val stepRad = (18.0 * PI / 180.0).toFloat()
+                        val stepRad = (16.0 * PI / 180.0).toFloat()
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -234,51 +230,36 @@ fun VideoControllerScreen(
                             while (diff > PI) diff -= (2.0 * PI).toFloat()
                             while (diff < -PI) diff += (2.0 * PI).toFloat()
                             lastAngle = angle
-                            accumAngle += diff
+                            // Left half: CW (+diff) increases brightness; Right half: CCW (-diff) increases volume
+                            accumAngle += if (isLeftHalf) diff else -diff
 
                             val steps = (accumAngle / stepRad).toInt()
                             if (steps != 0) {
                                 accumAngle -= steps * stepRad
-                                emitBezelSteps(steps)
+                                lastRimEventMs = SystemClock.uptimeMillis()
+                                emitRimSteps(isBrightness = isLeftHalf, steps = steps)
                             }
                             change.consume()
                         }
                     }
                 }
         ) {
-            val strokeW = 2.6.dp.toPx()
-            val inset = strokeW * 0.5f + 3.dp.toPx()
-            drawArc(
-                color = VidCyan.copy(alpha = 0.75f),
-                startAngle = -68f,
-                sweepAngle = 46f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = Size(size.width - inset * 2f, size.height - inset * 2f),
-                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-            )
-        }
-
-        // Top-right bezel mode badge (tap to toggle VOL <-> SCRUB)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-                .alpha(contentAlpha)
-                .clip(RoundedCornerShape(50))
-                .clickable {
-                    markActive()
-                    bezelMode = bezelMode.toggle()
-                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                }
-                .padding(horizontal = 8.dp, vertical = 2.dp)
-        ) {
-            Text(
-                text = bezelMode.label,
-                color = VidCyan,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
+            if (activeRimSide != 0) {
+                val strokeW = 3.dp.toPx()
+                val inset = strokeW * 0.5f + 3.dp.toPx()
+                val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                val arcColor = if (activeRimSide < 0) VidGold else VidCyan
+                val startDeg = if (activeRimSide < 0) 132f else -42f
+                drawArc(
+                    color = arcColor.copy(alpha = 0.85f),
+                    startAngle = startDeg,
+                    sweepAngle = 96f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+            }
         }
 
         // Main Video Controller Stack
@@ -286,183 +267,67 @@ fun VideoControllerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(contentAlpha)
-                .padding(top = 26.dp, bottom = 6.dp, start = 16.dp, end = 16.dp),
+                .padding(top = 24.dp, bottom = 6.dp, start = 20.dp, end = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Top row: Mute · CC · Fullscreen · Frame Analysis
+            // 1. Top: Playback Speed Pill (− 1.0× +)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(VidSurface)
+                    .border(1.dp, VidBorder, RoundedCornerShape(50))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Mute
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(VidSurface)
-                        .border(1.dp, VidBorder, CircleShape)
                         .clickable {
                             markActive()
-                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_MUTE)))
+                            speedTenths = (speedTenths - 1).coerceAtLeast(5)
+                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SPEED_DOWN)))
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        },
+                        }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(13.dp)) {
-                        val w = size.width
-                        val h = size.height
-                        val speaker = Path().apply {
-                            moveTo(w * 0.14f, h * 0.38f)
-                            lineTo(w * 0.36f, h * 0.38f)
-                            lineTo(w * 0.58f, h * 0.18f)
-                            lineTo(w * 0.58f, h * 0.82f)
-                            lineTo(w * 0.36f, h * 0.62f)
-                            lineTo(w * 0.14f, h * 0.62f)
-                            close()
-                        }
-                        drawPath(path = speaker, color = VidText)
-                        val stroke = 1.4.dp.toPx()
-                        drawLine(
-                            color = VidMuted,
-                            start = Offset(w * 0.70f, h * 0.36f),
-                            end = Offset(w * 0.92f, h * 0.64f),
-                            strokeWidth = stroke,
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = VidMuted,
-                            start = Offset(w * 0.92f, h * 0.36f),
-                            end = Offset(w * 0.70f, h * 0.64f),
-                            strokeWidth = stroke,
-                            cap = StrokeCap.Round
-                        )
-                    }
+                    Text(text = "−", color = VidText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
 
-                // CC Subtitles (tap: toggle, long-press: cycle track on mpv)
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(VidSurface)
-                        .border(1.dp, VidBorder, CircleShape)
-                        .combinedClickable(
-                            onClick = {
-                                markActive()
-                                latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SUBTITLES)))
-                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            },
-                            onLongClick = {
-                                markActive()
-                                latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SUB_CYCLE)))
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            markActive()
+                            speedTenths = 10
+                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SPEED_RESET)))
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "CC",
-                        color = VidText,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
+                        text = String.format(Locale.US, "%.1f×", speedTenths / 10f),
+                        color = VidCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                // Fullscreen zoom button (tap: open VideoZoomScreen, long-press: exit fullscreen)
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(if (isZoomActive) Color(0xFF0C2A3B) else VidSurface)
-                        .border(1.dp, if (isZoomActive) VidCyan else VidBorder, CircleShape)
-                        .combinedClickable(
-                            onClick = {
-                                markActive()
-                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                onOpenZoomScreen()
-                            },
-                            onLongClick = {
-                                markActive()
-                                fsZoomMode = null
-                                latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_FS_EXIT)))
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.size(12.dp)) {
-                        val w = size.width
-                        val h = size.height
-                        val s = 1.4.dp.toPx()
-                        val b = w * 0.28f
-                        val c = if (isZoomActive) VidCyan else VidText
-                        drawLine(c, Offset(0f, b), Offset(0f, 0f), s, StrokeCap.Round)
-                        drawLine(c, Offset(0f, 0f), Offset(b, 0f), s, StrokeCap.Round)
-
-                        drawLine(c, Offset(w - b, 0f), Offset(w, 0f), s, StrokeCap.Round)
-                        drawLine(c, Offset(w, 0f), Offset(w, b), s, StrokeCap.Round)
-
-                        drawLine(c, Offset(0f, h - b), Offset(0f, h), s, StrokeCap.Round)
-                        drawLine(c, Offset(0f, h), Offset(b, h), s, StrokeCap.Round)
-
-                        drawLine(c, Offset(w - b, h), Offset(w, h), s, StrokeCap.Round)
-                        drawLine(c, Offset(w, h), Offset(w, h - b), s, StrokeCap.Round)
-
-                        if (isZoomActive) {
-                            drawCircle(color = VidCyan, radius = 2.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f))
-                        }
-                    }
-                }
-
-                // Frame Analysis (1-tap screenshot -> ShowSelector Gemini Helium Med)
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (frameAnalyzePulse) Color(0xFF0C2A3B) else VidSurface)
-                        .border(1.dp, if (frameAnalyzePulse) VidCyan else VidBorder, CircleShape)
                         .clickable {
                             markActive()
-                            frameAnalyzePulse = true
-                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_FRAME_ANALYZE)))
+                            speedTenths = (speedTenths + 1).coerceAtMost(20)
+                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SPEED_UP)))
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        },
+                        }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(14.dp)) {
-                        val w = size.width
-                        val h = size.height
-                        val s = 1.25.dp.toPx()
-                        val b = w * 0.24f
-                        val frameC = if (frameAnalyzePulse) VidCyan else VidText
-                        // Minimal viewfinder frame
-                        drawLine(frameC, Offset(0f, b), Offset(0f, 0f), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(0f, 0f), Offset(b, 0f), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(w - b, 0f), Offset(w, 0f), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(w, 0f), Offset(w, b), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(0f, h - b), Offset(0f, h), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(0f, h), Offset(b, h), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(w - b, h), Offset(w, h), s, StrokeCap.Round)
-                        drawLine(frameC, Offset(w, h), Offset(w, h - b), s, StrokeCap.Round)
-                        // Minimal 4-point Gemini sparkle centered in frame
-                        val cx = w * 0.5f
-                        val cy = h * 0.5f
-                        val r = w * 0.28f
-                        val ir = w * 0.085f
-                        val spark = Path().apply {
-                            moveTo(cx, cy - r)
-                            lineTo(cx + ir, cy - ir)
-                            lineTo(cx + r, cy)
-                            lineTo(cx + ir, cy + ir)
-                            lineTo(cx, cy + r)
-                            lineTo(cx - ir, cy + ir)
-                            lineTo(cx - r, cy)
-                            lineTo(cx - ir, cy - ir)
-                            close()
-                        }
-                        drawPath(spark, VidCyan)
-                    }
+                    Text(text = "+", color = VidText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -505,7 +370,6 @@ fun VideoControllerScreen(
                             size = arcSize,
                             style = Stroke(width = s, cap = StrokeCap.Round)
                         )
-                        // CCW arrowhead at top-left
                         val tipX = pad + arcSize.width * 0.16f
                         val tipY = pad + arcSize.height * 0.16f
                         val head = Path().apply {
@@ -517,7 +381,7 @@ fun VideoControllerScreen(
                     }
                 }
 
-                // Play / Pause center circle (tap = smart Play/Pause, long-press = Space fallback)
+                // Play / Pause center circle
                 Box(
                     modifier = Modifier
                         .size(58.dp)
@@ -597,7 +461,6 @@ fun VideoControllerScreen(
                             size = arcSize,
                             style = Stroke(width = s, cap = StrokeCap.Round)
                         )
-                        // CW arrowhead at top-right
                         val tipX = pad + arcSize.width * 0.84f
                         val tipY = pad + arcSize.height * 0.16f
                         val head = Path().apply {
@@ -610,67 +473,99 @@ fun VideoControllerScreen(
                 }
             }
 
-            // 3. Speed Pill (− 1.0× +)
+            // 3. Below Play/Pause: Zoom (4-corner brackets) · Frame Analyze (frame + magnifying glass)
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(VidSurface)
-                    .border(1.dp, VidBorder, RoundedCornerShape(50))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                // Zoom button (as-is 4-corner brackets; tap: open VideoZoomScreen, long-press: exit fullscreen)
                 Box(
                     modifier = Modifier
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .clickable {
-                            markActive()
-                            speedTenths = (speedTenths - 1).coerceAtLeast(5)
-                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SPEED_DOWN)))
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        }
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .background(if (isZoomActive) Color(0xFF0C2A3B) else VidSurface)
+                        .border(1.dp, if (isZoomActive) VidCyan else VidBorder, CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                markActive()
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                onOpenZoomScreen()
+                            },
+                            onLongClick = {
+                                markActive()
+                                latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_FS_EXIT)))
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "−", color = VidText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable {
-                            markActive()
-                            speedTenths = 10
-                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SPEED_RESET)))
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    Canvas(modifier = Modifier.size(15.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val s = 1.5.dp.toPx()
+                        val b = w * 0.28f
+                        val c = if (isZoomActive) VidCyan else VidText
+                        drawLine(c, Offset(0f, b), Offset(0f, 0f), s, StrokeCap.Round)
+                        drawLine(c, Offset(0f, 0f), Offset(b, 0f), s, StrokeCap.Round)
+                        drawLine(c, Offset(w - b, 0f), Offset(w, 0f), s, StrokeCap.Round)
+                        drawLine(c, Offset(w, 0f), Offset(w, b), s, StrokeCap.Round)
+                        drawLine(c, Offset(0f, h - b), Offset(0f, h), s, StrokeCap.Round)
+                        drawLine(c, Offset(0f, h), Offset(b, h), s, StrokeCap.Round)
+                        drawLine(c, Offset(w - b, h), Offset(w, h), s, StrokeCap.Round)
+                        drawLine(c, Offset(w, h), Offset(w, h - b), s, StrokeCap.Round)
+                        if (isZoomActive) {
+                            drawCircle(color = VidCyan, radius = 2.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f))
                         }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.1f×", speedTenths / 10f),
-                        color = VidCyan,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    }
                 }
 
+                // Frame Analysis (viewfinder frame + magnifying glass for CineSpace search)
                 Box(
                     modifier = Modifier
+                        .size(38.dp)
                         .clip(CircleShape)
+                        .background(if (frameAnalyzePulse) Color(0xFF0C2A3B) else VidSurface)
+                        .border(1.dp, if (frameAnalyzePulse) VidGold else VidBorder, CircleShape)
                         .clickable {
                             markActive()
-                            speedTenths = (speedTenths + 1).coerceAtMost(20)
-                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_SPEED_UP)))
+                            frameAnalyzePulse = true
+                            latestSendCommands(listOf(WatchPadProtocol.keyAction(EdgeFlickAction.VID_FRAME_ANALYZE)))
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        }
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "+", color = VidText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Canvas(modifier = Modifier.size(16.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val s = 1.35.dp.toPx()
+                        val b = w * 0.24f
+                        val frameC = if (frameAnalyzePulse) VidGold else VidText
+                        // Outer viewfinder frame corners
+                        drawLine(frameC, Offset(0f, b), Offset(0f, 0f), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(0f, 0f), Offset(b, 0f), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(w - b, 0f), Offset(w, 0f), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(w, 0f), Offset(w, b), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(0f, h - b), Offset(0f, h), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(0f, h), Offset(b, h), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(w - b, h), Offset(w, h), s, StrokeCap.Round)
+                        drawLine(frameC, Offset(w, h), Offset(w, h - b), s, StrokeCap.Round)
+                        // Magnifying glass centered inside frame
+                        val lensCenter = Offset(w * 0.45f, h * 0.45f)
+                        val lensR = w * 0.19f
+                        val glassC = if (frameAnalyzePulse) VidGold else VidCyan
+                        drawCircle(color = glassC, radius = lensR, center = lensCenter, style = Stroke(width = s))
+                        drawLine(
+                            color = glassC,
+                            start = Offset(lensCenter.x + lensR * 0.72f, lensCenter.y + lensR * 0.72f),
+                            end = Offset(w * 0.76f, h * 0.76f),
+                            strokeWidth = s * 1.1f,
+                            cap = StrokeCap.Round
+                        )
+                    }
                 }
             }
 
-            // 4. Single minimal curved-left arrow Back button at bottom rim (long-press: Alt+Tab)
+            // 4. Concentric curved Back arrow at bottom rim (no circle, hugs watch bezel)
             Box(
                 modifier = Modifier
                     .width(74.dp)

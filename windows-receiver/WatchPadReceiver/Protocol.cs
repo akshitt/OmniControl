@@ -67,6 +67,8 @@ public enum HotkeyAction
     VidSpeedReset,
     VolUp,
     VolDown,
+    BrightUp,
+    BrightDown,
     VidFsFit,
     VidFsMid,
     VidFsFill,
@@ -375,6 +377,12 @@ public static class Protocol
                 return true;
             case "VOL_DOWN":
                 action = HotkeyAction.VolDown;
+                return true;
+            case "BRIGHT_UP":
+                action = HotkeyAction.BrightUp;
+                return true;
+            case "BRIGHT_DOWN":
+                action = HotkeyAction.BrightDown;
                 return true;
             case "VID_FS_FIT":
                 action = HotkeyAction.VidFsFit;

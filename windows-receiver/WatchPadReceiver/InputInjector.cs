@@ -1,3 +1,4 @@
+using System.Management;
 using System.Runtime.InteropServices;
 
 namespace WatchPadReceiver;
@@ -100,6 +101,9 @@ public sealed class InputInjector
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     private readonly CursorAccumulator _accumulator = new();
     private int _currentZoomStep;
@@ -257,14 +261,17 @@ public sealed class InputInjector
                 break;
 
             case HotkeyAction.VidSeekBack:
+                ReleaseStaleModifiers();
                 TapKey(VK_LEFT, extended: true);
                 break;
 
             case HotkeyAction.VidSeekFwd:
+                ReleaseStaleModifiers();
                 TapKey(VK_RIGHT, extended: true);
                 break;
 
             case HotkeyAction.VidSeekBigBack:
+                ReleaseStaleModifiers();
                 if (ForegroundAppDetector.DetectVideoTarget() == VideoTargetApp.Mpv)
                 {
                     TapKey(VK_DOWN, extended: true);
@@ -277,6 +284,7 @@ public sealed class InputInjector
                 break;
 
             case HotkeyAction.VidSeekBigFwd:
+                ReleaseStaleModifiers();
                 if (ForegroundAppDetector.DetectVideoTarget() == VideoTargetApp.Mpv)
                 {
                     TapKey(VK_UP, extended: true);
@@ -343,6 +351,14 @@ public sealed class InputInjector
 
             case HotkeyAction.VolDown:
                 TapKey(VK_VOLUME_DOWN, extended: true);
+                break;
+
+            case HotkeyAction.BrightUp:
+                AdjustBrightness(+5);
+                break;
+
+            case HotkeyAction.BrightDown:
+                AdjustBrightness(-5);
                 break;
 
             case HotkeyAction.VidFsFit:
@@ -542,13 +558,170 @@ public sealed class InputInjector
             MakeKey(modVk, KEYEVENTF_KEYUP));
     }
 
+    private static readonly string[] TwinkleTrayCandidates =
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "twinkle-tray", "Twinkle Tray.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Twinkle Tray", "Twinkle Tray.exe")
+    };
+
+    private static int? _cachedExternalMonitorNum;
+    private static long _lastMonitorScanTicks;
+
+    private static string? FindTwinkleTrayExe()
+    {
+        foreach (string exe in TwinkleTrayCandidates)
+        {
+            if (File.Exists(exe)) return exe;
+        }
+        return null;
+    }
+
+    private static int? DetectExternalDdcMonitorNum(string twinkleExe)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastMonitorScanTicks < 5000)
+        {
+            return _cachedExternalMonitorNum;
+        }
+        _lastMonitorScanTicks = now;
+        _cachedExternalMonitorNum = null;
+
+        try
+        {
+            using var proc = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = twinkleExe,
+                    Arguments = "--List",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true
+                }
+            };
+            proc.Start();
+            string output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(1500);
+
+            int? currentNum = null;
+            foreach (string raw in output.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("MonitorNum:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (int.TryParse(line["MonitorNum:".Length..].Trim(), out int n))
+                    {
+                        currentNum = n;
+                    }
+                }
+                else if (line.StartsWith("Type:", StringComparison.OrdinalIgnoreCase) && currentNum.HasValue)
+                {
+                    string type = line["Type:".Length..].Trim();
+                    if (type.Equals("ddcci", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _cachedExternalMonitorNum = currentNum.Value;
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore scan failure
+        }
+
+        return _cachedExternalMonitorNum;
+    }
+
+    private static void AdjustBrightness(int deltaPercent)
+    {
+        // Prefer Twinkle Tray CLI when installed:
+        // If an external DDC/CI monitor is connected, control ONLY that external monitor;
+        // otherwise control the internal laptop panel.
+        string? twinkleExe = FindTwinkleTrayExe();
+        if (twinkleExe != null)
+        {
+            try
+            {
+                int? extNum = DetectExternalDdcMonitorNum(twinkleExe);
+                string targetArg = extNum.HasValue ? $"--MonitorNum={extNum.Value}" : "--All";
+                string sign = deltaPercent >= 0 ? "+" : "";
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = twinkleExe,
+                    Arguments = $"{targetArg} --Offset={sign}{deltaPercent} --Overlay",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                System.Diagnostics.Process.Start(psi);
+                return;
+            }
+            catch
+            {
+                // Fall through to native WMI fallback
+            }
+        }
+
+        // General fallback: native Windows WMI backlight control for laptop panels
+        try
+        {
+            using var query = new ManagementObjectSearcher(
+                new ManagementScope(@"\\.\root\WMI"),
+                new ObjectQuery("SELECT CurrentBrightness FROM WmiMonitorBrightness"));
+            int current = -1;
+            foreach (ManagementObject obj in query.Get())
+            {
+                current = Convert.ToInt32(obj["CurrentBrightness"]);
+                break;
+            }
+            if (current < 0)
+            {
+                return;
+            }
+
+            int next = Math.Clamp(current + deltaPercent, 0, 100);
+            using var methods = new ManagementObjectSearcher(
+                new ManagementScope(@"\\.\root\WMI"),
+                new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods"));
+            foreach (ManagementObject m in methods.Get())
+            {
+                m.InvokeMethod("WmiSetBrightness", new object[] { 1u, (byte)next });
+                break;
+            }
+        }
+        catch
+        {
+            // Ignore on external monitors / desktops without WMI backlight support
+        }
+    }
+
+    private static void ReleaseStaleModifiers()
+    {
+        ushort[] mods = { VK_MENU, VK_CONTROL, VK_SHIFT };
+        var releases = new List<INPUT>(3);
+        foreach (ushort vk in mods)
+        {
+            if ((GetAsyncKeyState(vk) & 0x8000) != 0)
+            {
+                releases.Add(MakeKey(vk, KEYEVENTF_KEYUP));
+            }
+        }
+        if (releases.Count > 0)
+        {
+            SendInputs(releases.ToArray());
+            Thread.Sleep(8);
+        }
+    }
+
     private static void SendMultiChord(ushort mod1Vk, ushort mod2Vk, ushort keyVk, bool extended)
     {
         uint ext = extended ? KEYEVENTF_EXTENDEDKEY : 0;
         SendInputs(
             MakeKey(mod1Vk, 0),
             MakeKey(mod2Vk, 0),
-            MakeKey(keyVk, ext),
+            MakeKey(keyVk, ext));
+        Thread.Sleep(12);
+        SendInputs(
             MakeKey(keyVk, ext | KEYEVENTF_KEYUP),
             MakeKey(mod2Vk, KEYEVENTF_KEYUP),
             MakeKey(mod1Vk, KEYEVENTF_KEYUP));

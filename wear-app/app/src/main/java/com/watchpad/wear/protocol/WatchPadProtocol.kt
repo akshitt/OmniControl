@@ -51,6 +51,8 @@ enum class EdgeFlickAction(val wireValue: String) {
     VID_SPEED_RESET("VID_SPEED_RESET"),
     VOL_UP("VOL_UP"),
     VOL_DOWN("VOL_DOWN"),
+    BRIGHT_UP("BRIGHT_UP"),
+    BRIGHT_DOWN("BRIGHT_DOWN"),
     VID_FS_FIT("VID_FS_FIT"),
     VID_FS_MID("VID_FS_MID"),
     VID_FS_FILL("VID_FS_FILL"),

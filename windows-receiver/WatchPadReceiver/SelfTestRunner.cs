@@ -124,6 +124,8 @@ public static class SelfTestRunner
             ("VID_SPEED_RESET", HotkeyAction.VidSpeedReset),
             ("VOL_UP", HotkeyAction.VolUp),
             ("VOL_DOWN", HotkeyAction.VolDown),
+            ("BRIGHT_UP", HotkeyAction.BrightUp),
+            ("BRIGHT_DOWN", HotkeyAction.BrightDown),
             ("VID_FS_FIT", HotkeyAction.VidFsFit),
             ("VID_FS_MID", HotkeyAction.VidFsMid),
             ("VID_FS_FILL", HotkeyAction.VidFsFill),

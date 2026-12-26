@@ -13,8 +13,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Draws the user's ultra-minimal sweeping shallow curve from upper-right to lower-left
- * with a tangent-aligned arrowhead (no hook, no box).
+ * Draws a symmetric, concentric curved back arrow hugging the bottom circular arc
+ * of the round watch bezel, with a tangent-aligned left arrowhead.
  */
 fun DrawScope.drawMinimalSweepBackArrow(
     left: Float,
@@ -24,9 +24,9 @@ fun DrawScope.drawMinimalSweepBackArrow(
     color: Color,
     strokeWidthPx: Float
 ) {
-    val start = Offset(left + width * 0.88f, top + height * 0.20f)
-    val ctrl = Offset(left + width * 0.56f, top + height * 0.72f)
-    val tip = Offset(left + width * 0.14f, top + height * 0.76f)
+    val start = Offset(left + width * 0.88f, top + height * 0.26f)
+    val ctrl = Offset(left + width * 0.50f, top + height * 0.86f)
+    val tip = Offset(left + width * 0.12f, top + height * 0.26f)
 
     val curve = Path().apply {
         moveTo(start.x, start.y)

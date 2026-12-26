@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -129,123 +130,115 @@ fun VideoZoomScreen(
     ) {
         Text("VIDEO ZOOM", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
 
-        // Large cinema viewfinder preview with expanding grid & corner brackets
+        // Clean floating zoom readout (no rectangle box; tap to reset to 1.00x)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(190.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF070B12))
-                .border(1.dp, if (isCropFill) SkyCyan else BorderDark, RoundedCornerShape(18.dp)),
+                .clip(RoundedCornerShape(50))
+                .clickable {
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    applyZoom(ZOOM_MIN, forceEmit = true)
+                }
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width; val h = size.height; val cx = w * 0.5f; val cy = h * 0.5f
-                val norm = ((animatedZoom - ZOOM_MIN) / ZOOM_SPAN).coerceIn(0f, 1f)
-                val sc = 0.60f + norm * 0.36f
-                val fw = w * sc; val fh = h * sc
-                val fx = cx - fw * 0.5f; val fy = cy - fh * 0.5f
-
-                drawRoundRect(
-                    color = Color(0xFF0C2A3B).copy(alpha = 0.38f + norm * 0.22f),
-                    topLeft = Offset(fx, fy),
-                    size = Size(fw, fh),
-                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-                )
-                drawRoundRect(
-                    color = SkyCyan.copy(alpha = 0.55f),
-                    topLeft = Offset(fx, fy),
-                    size = Size(fw, fh),
-                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                    style = Stroke(1.2.dp.toPx())
-                )
-
-                val gridColor = SkyCyan.copy(alpha = 0.16f)
-                for (i in 1..2) {
-                    val gx = fx + fw * (i / 3f)
-                    val gy = fy + fh * (i / 3f)
-                    drawLine(gridColor, Offset(gx, fy), Offset(gx, fy + fh), 1.dp.toPx())
-                    drawLine(gridColor, Offset(fx, gy), Offset(fx + fw, gy), 1.dp.toPx())
-                }
-                drawCircle(
-                    color = SkyCyan.copy(alpha = 0.28f),
-                    radius = (26.dp.toPx() + norm * 24.dp.toPx()),
-                    center = Offset(cx, cy),
-                    style = Stroke(1.4.dp.toPx())
-                )
-
-                val s = 2.dp.toPx(); val pad = 10.dp.toPx(); val b = 16.dp.toPx()
-                drawLine(SkyCyan, Offset(pad, pad), Offset(pad, pad + b), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(pad, pad), Offset(pad + b, pad), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(w - pad - b, pad), Offset(w - pad, pad), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(w - pad, pad), Offset(w - pad, pad + b), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(pad, h - pad - b), Offset(pad, h - pad), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(pad, h - pad), Offset(pad + b, h - pad), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(w - pad - b, h - pad), Offset(w - pad, h - pad), s, StrokeCap.Round)
-                drawLine(SkyCyan, Offset(w - pad, h - pad), Offset(w - pad, h - pad - b), s, StrokeCap.Round)
-            }
             Text(
                 text = if (isCropFill) "FILL" else String.format(Locale.US, "%.2f×", zoomFactor),
                 color = TextPrimary,
-                fontSize = 32.sp,
+                fontSize = 48.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        // Precision Horizontal Slider (1.00x - 1.75x)
+        // Precision Horizontal Slider flanked by − and + step buttons
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .onSizeChanged { sliderWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            applyZoom(ZOOM_MIN + (offset.x / sliderWidthPx).coerceIn(0f, 1f) * ZOOM_SPAN, forceEmit = true)
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset -> applyZoom(ZOOM_MIN + (offset.x / sliderWidthPx).coerceIn(0f, 1f) * ZOOM_SPAN) },
-                            onDragEnd = { applyZoom(zoomFactor, forceEmit = true) },
-                            onDragCancel = { applyZoom(zoomFactor, forceEmit = true) },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                applyZoom(ZOOM_MIN + (change.position.x / sliderWidthPx).coerceIn(0f, 1f) * ZOOM_SPAN)
-                            }
-                        )
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cy = size.height * 0.40f
-                    val thumbR = 10.dp.toPx()
-                    val trackH = 5.dp.toPx()
-                    val usableW = (size.width - thumbR * 2f).coerceAtLeast(1f)
-                    val knobX = thumbR + usableW * frac
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(SurfaceDark)
+                        .border(1.dp, BorderDark, CircleShape)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            applyZoom(zoomFactor - ZOOM_STEP, forceEmit = true)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("−", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
 
-                    drawLine(Color(0xFF1E293B), Offset(thumbR, cy), Offset(thumbR + usableW, cy), trackH, StrokeCap.Round)
-                    if (frac > 0.002f) {
-                        drawLine(SkyCyan.copy(alpha = 0.25f), Offset(thumbR, cy), Offset(knobX, cy), trackH * 2.4f, StrokeCap.Round)
-                        drawLine(SkyCyan, Offset(thumbR, cy), Offset(knobX, cy), trackH, StrokeCap.Round)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .onSizeChanged { sliderWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                applyZoom(ZOOM_MIN + (offset.x / sliderWidthPx).coerceIn(0f, 1f) * ZOOM_SPAN, forceEmit = true)
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset -> applyZoom(ZOOM_MIN + (offset.x / sliderWidthPx).coerceIn(0f, 1f) * ZOOM_SPAN) },
+                                onDragEnd = { applyZoom(zoomFactor, forceEmit = true) },
+                                onDragCancel = { applyZoom(zoomFactor, forceEmit = true) },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    applyZoom(ZOOM_MIN + (change.position.x / sliderWidthPx).coerceIn(0f, 1f) * ZOOM_SPAN)
+                                }
+                            )
+                        }
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cy = size.height * 0.40f
+                        val thumbR = 10.dp.toPx()
+                        val trackH = 5.dp.toPx()
+                        val usableW = (size.width - thumbR * 2f).coerceAtLeast(1f)
+                        val knobX = thumbR + usableW * frac
+
+                        drawLine(Color(0xFF1E293B), Offset(thumbR, cy), Offset(thumbR + usableW, cy), trackH, StrokeCap.Round)
+                        if (frac > 0.002f) {
+                            drawLine(SkyCyan.copy(alpha = 0.25f), Offset(thumbR, cy), Offset(knobX, cy), trackH * 2.4f, StrokeCap.Round)
+                            drawLine(SkyCyan, Offset(thumbR, cy), Offset(knobX, cy), trackH, StrokeCap.Round)
+                        }
+                        val tickY = cy + 13.dp.toPx()
+                        for (i in 0..15) {
+                            val x = thumbR + usableW * (i / 15f)
+                            val major = i % 5 == 0
+                            drawLine(
+                                if (major) TextMuted else BorderDark,
+                                Offset(x, tickY),
+                                Offset(x, tickY + if (major) 6.dp.toPx() else 3.dp.toPx()),
+                                1.2.dp.toPx(),
+                                StrokeCap.Round
+                            )
+                        }
+                        drawCircle(SkyCyan, thumbR, Offset(knobX, cy))
+                        drawCircle(Color.White, thumbR, Offset(knobX, cy), style = Stroke(2.dp.toPx()))
                     }
-                    val tickY = cy + 13.dp.toPx()
-                    for (i in 0..15) {
-                        val x = thumbR + usableW * (i / 15f)
-                        val major = i % 5 == 0
-                        drawLine(
-                            if (major) TextMuted else BorderDark,
-                            Offset(x, tickY),
-                            Offset(x, tickY + if (major) 6.dp.toPx() else 3.dp.toPx()),
-                            1.2.dp.toPx(),
-                            StrokeCap.Round
-                        )
-                    }
-                    drawCircle(SkyCyan, thumbR, Offset(knobX, cy))
-                    drawCircle(Color.White, thumbR, Offset(knobX, cy), style = Stroke(2.dp.toPx()))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(SurfaceDark)
+                        .border(1.dp, BorderDark, CircleShape)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            applyZoom(zoomFactor + ZOOM_STEP, forceEmit = true)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 54.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("1.00×", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text("1.75×", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -233,172 +234,155 @@ fun VideoZoomScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Upper aesthetic live viewfinder preview
-            Box(
+            // 1. Clean floating zoom readout (no rectangle box; tap to reset to 1.00x)
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.78f)
-                    .height(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ZoomBoxBg)
-                    .border(
-                        width = 1.dp,
-                        color = if (isCropFill) ZoomCyan.copy(alpha = 0.85f) else ZoomTrackBg,
-                        shape = RoundedCornerShape(12.dp)
-                    ),
-                contentAlignment = Alignment.Center
+                    .padding(top = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        applyZoom(ZOOM_MIN, forceEmit = true)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * 0.5f
-                    val cy = h * 0.5f
-                    val norm = ((animatedZoom - ZOOM_MIN) / ZOOM_SPAN).coerceIn(0f, 1f)
-
-                    // Inner animated cinema grid frame scaled by zoom factor
-                    val scale = 0.62f + norm * 0.34f
-                    val fw = w * scale
-                    val fh = h * scale
-                    val fl = cx - fw * 0.5f
-                    val ft = cy - fh * 0.5f
-                    drawRoundRect(
-                        color = ZoomCyan.copy(alpha = 0.08f + norm * 0.09f),
-                        topLeft = Offset(fl, ft),
-                        size = Size(fw, fh),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                    )
-                    // Rule-of-thirds micro grid lines inside viewfinder
-                    val gridColor = ZoomCyan.copy(alpha = 0.16f + norm * 0.14f)
-                    val gStroke = 0.8.dp.toPx()
-                    drawLine(gridColor, Offset(fl + fw / 3f, ft), Offset(fl + fw / 3f, ft + fh), gStroke)
-                    drawLine(gridColor, Offset(fl + fw * 2f / 3f, ft), Offset(fl + fw * 2f / 3f, ft + fh), gStroke)
-                    drawLine(gridColor, Offset(fl, ft + fh / 3f), Offset(fl + fw, ft + fh / 3f), gStroke)
-                    drawLine(gridColor, Offset(fl, ft + fh * 2f / 3f), Offset(fl + fw, ft + fh * 2f / 3f), gStroke)
-
-                    // Subtle center pulse ring
-                    drawCircle(
-                        color = ZoomCyan.copy(alpha = 0.22f + norm * 0.22f),
-                        radius = (11f + norm * 14f).dp.toPx(),
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-
-                    // 4 cyan corner crop brackets
-                    val b = 9.dp.toPx()
-                    val pad = 5.dp.toPx()
-                    val s = 1.6.dp.toPx()
-                    drawLine(ZoomCyan, Offset(pad, pad + b), Offset(pad, pad), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(pad, pad), Offset(pad + b, pad), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(w - pad - b, pad), Offset(w - pad, pad), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(w - pad, pad), Offset(w - pad, pad + b), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(pad, h - pad - b), Offset(pad, h - pad), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(pad, h - pad), Offset(pad + b, h - pad), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(w - pad - b, h - pad), Offset(w - pad, h - pad), s, StrokeCap.Round)
-                    drawLine(ZoomCyan, Offset(w - pad, h - pad), Offset(w - pad, h - pad - b), s, StrokeCap.Round)
-                }
-
                 Text(
                     text = if (isCropFill) "FILL" else String.format(Locale.US, "%.2f×", zoomFactor),
                     color = ZoomText,
-                    fontSize = 18.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            // 2. Middle precision slider (1.00x – 1.75x) + micro tick marks
+            // 2. Compact precision slider flanked by crisp − and + step buttons
             Column(
-                modifier = Modifier.fillMaxWidth(0.92f),
+                modifier = Modifier.fillMaxWidth(0.96f),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(26.dp)
-                        .onSizeChanged { sliderWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                        .pointerInput(Unit) {
-                            detectTapGestures { offset ->
-                                val frac = (offset.x / sliderWidthPx).coerceIn(0f, 1f)
-                                applyZoom(ZOOM_MIN + frac * ZOOM_SPAN, forceEmit = true)
-                            }
-                        }
-                        .pointerInput(Unit) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    val frac = (offset.x / sliderWidthPx).coerceIn(0f, 1f)
-                                    applyZoom(ZOOM_MIN + frac * ZOOM_SPAN)
-                                },
-                                onDragEnd = { applyZoom(zoomFactor, forceEmit = true) },
-                                onDragCancel = { applyZoom(zoomFactor, forceEmit = true) },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val frac = (change.position.x / sliderWidthPx).coerceIn(0f, 1f)
-                                    applyZoom(ZOOM_MIN + frac * ZOOM_SPAN)
-                                }
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val cy = size.height * 0.42f
-                        val thumbR = 7.dp.toPx()
-                        val trackH = 4.dp.toPx()
-                        val usableW = (size.width - thumbR * 2f).coerceAtLeast(1f)
-                        val knobX = thumbR + usableW * targetFraction
+                    // Minus (−0.05x)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(ZoomBoxBg)
+                            .border(1.dp, ZoomTrackBg, CircleShape)
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                applyZoom(zoomFactor - ZOOM_STEP, forceEmit = true)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = "−", color = ZoomText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
 
-                        // Background track
-                        drawLine(
-                            color = ZoomTrackBg,
-                            start = Offset(thumbR, cy),
-                            end = Offset(thumbR + usableW, cy),
-                            strokeWidth = trackH,
-                            cap = StrokeCap.Round
-                        )
-                        // Active cyan glow fill
-                        if (targetFraction > 0.002f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .onSizeChanged { sliderWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                            .pointerInput(Unit) {
+                                detectTapGestures { offset ->
+                                    val frac = (offset.x / sliderWidthPx).coerceIn(0f, 1f)
+                                    applyZoom(ZOOM_MIN + frac * ZOOM_SPAN, forceEmit = true)
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        val frac = (offset.x / sliderWidthPx).coerceIn(0f, 1f)
+                                        applyZoom(ZOOM_MIN + frac * ZOOM_SPAN)
+                                    },
+                                    onDragEnd = { applyZoom(zoomFactor, forceEmit = true) },
+                                    onDragCancel = { applyZoom(zoomFactor, forceEmit = true) },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        val frac = (change.position.x / sliderWidthPx).coerceIn(0f, 1f)
+                                        applyZoom(ZOOM_MIN + frac * ZOOM_SPAN)
+                                    }
+                                )
+                            }
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cy = size.height * 0.42f
+                            val thumbR = 6.5.dp.toPx()
+                            val trackH = 3.8.dp.toPx()
+                            val usableW = (size.width - thumbR * 2f).coerceAtLeast(1f)
+                            val knobX = thumbR + usableW * targetFraction
+
                             drawLine(
-                                color = ZoomCyan.copy(alpha = 0.28f),
+                                color = ZoomTrackBg,
                                 start = Offset(thumbR, cy),
-                                end = Offset(knobX, cy),
-                                strokeWidth = trackH * 2.2f,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                color = ZoomCyan,
-                                start = Offset(thumbR, cy),
-                                end = Offset(knobX, cy),
+                                end = Offset(thumbR + usableW, cy),
                                 strokeWidth = trackH,
                                 cap = StrokeCap.Round
                             )
-                        }
-                        // Micro tick marks underneath
-                        val tickY = cy + 9.dp.toPx()
-                        val tickCount = 15
-                        for (i in 0..tickCount) {
-                            val x = thumbR + usableW * (i.toFloat() / tickCount)
-                            val major = i % 5 == 0
-                            drawLine(
-                                color = if (major) ZoomMuted else ZoomTrackBg,
-                                start = Offset(x, tickY),
-                                end = Offset(x, tickY + if (major) 4.dp.toPx() else 2.2.dp.toPx()),
-                                strokeWidth = 1.dp.toPx(),
-                                cap = StrokeCap.Round
+                            if (targetFraction > 0.002f) {
+                                drawLine(
+                                    color = ZoomCyan.copy(alpha = 0.28f),
+                                    start = Offset(thumbR, cy),
+                                    end = Offset(knobX, cy),
+                                    strokeWidth = trackH * 2.2f,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = ZoomCyan,
+                                    start = Offset(thumbR, cy),
+                                    end = Offset(knobX, cy),
+                                    strokeWidth = trackH,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            val tickY = cy + 8.5.dp.toPx()
+                            val tickCount = 15
+                            for (i in 0..tickCount) {
+                                val x = thumbR + usableW * (i.toFloat() / tickCount)
+                                val major = i % 5 == 0
+                                drawLine(
+                                    color = if (major) ZoomMuted else ZoomTrackBg,
+                                    start = Offset(x, tickY),
+                                    end = Offset(x, tickY + if (major) 3.5.dp.toPx() else 2.dp.toPx()),
+                                    strokeWidth = 1.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            drawCircle(color = ZoomCyan, radius = thumbR, center = Offset(knobX, cy))
+                            drawCircle(
+                                color = Color.White,
+                                radius = thumbR,
+                                center = Offset(knobX, cy),
+                                style = Stroke(width = 1.6.dp.toPx())
                             )
                         }
-                        // White-rimmed cyan thumb knob
-                        drawCircle(color = ZoomCyan, radius = thumbR, center = Offset(knobX, cy))
-                        drawCircle(
-                            color = Color.White,
-                            radius = thumbR,
-                            center = Offset(knobX, cy),
-                            style = Stroke(width = 1.8.dp.toPx())
-                        )
+                    }
+
+                    // Plus (+0.05x)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(ZoomBoxBg)
+                            .border(1.dp, ZoomTrackBg, CircleShape)
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                applyZoom(zoomFactor + ZOOM_STEP, forceEmit = true)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = "+", color = ZoomText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "1.00×", color = ZoomMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-                    Text(text = "1.75×", color = ZoomMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                    Text(text = "1.00×", color = ZoomMuted, fontSize = 8.5.sp, fontWeight = FontWeight.Medium)
+                    Text(text = "1.75×", color = ZoomMuted, fontSize = 8.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
 
